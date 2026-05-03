@@ -1,0 +1,6 @@
+.gdbinit
+advent
+advent.lst
+advent.o
+input.txt
+test.txt
