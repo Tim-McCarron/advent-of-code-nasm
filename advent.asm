@@ -8,7 +8,7 @@
 
 ; sections are like telling the computer which part of your program is the bread, peanut butter, and raspberry jam on the sandwich
 section .data
-    strMsg db "a print statement so i dont forget", 0xA
+    strMsg db "Final answer: ", 0
     strMsgLen equ $ - strMsg
     ; These are stored as preallocated chunks of data in case we want to print them to the terminal.
     ; For whatever reason the syscall for "write" requires an actual memory address not just a register value.
@@ -27,33 +27,34 @@ section .bss
     inputBuf resb 20000
     ; 4 bytes for writing the file descriptor (input.txt description? "handsome")
     fileDesc resq 1
-    ; this buffer 
+    ; this stores result of fstat syscall return struct
     statbuf resb 144
+    ; small buffer to hold our reslut number as ascii
+    resultBuf resb 12
 
 ; text section are the actual instructions. globo is saying "he computer, start on THIS label (_start)"
 section .text
     global _start
 
-; printTest:
-;     ; (Below is printing stuff / comments because i'll forget later and it's useful to write down)
-
-;     ; syscall shit for write. Syscalls require you to set up some pre defined registers that define what the system is supposed to even do. https://x64.syscall.sh/
-;     ; rax = 1 for the syscall number. Different for different operating systems btw. This is the linux syscall since Im running this inside a ubuntu container.
-;     ; mac syscalls are weird as hell if you are writing arm or using a translation layer for the x86 instructions. I think they sort of expect you to link a c
-;     ; library and call them that way. You can technically still write the numbers in directly but they are bigly weird hex things that are more confusing.
-;     mov rax, 1
-;     ; rdi = 1 for file descriptor stdout. the os gets nervous when it has to write somewhere without knowing who or what it is. we must make the os happy :)
-;     ; we're writing this to the program "out" instead of to a file. In this case it's the terminal i ran the program from.
-;     mov rdi, 1
-;     ; rsi = the memory location of the first part of the thing we want to print
-;     mov rsi, strMsg
-;     ; rdx = the length of the thing to print. Mismatch these things at your peril. (It normally just fails and doesn't print anything.
-;     ; Have fun trying to pull the error out of another register to print it lmao)
-;     mov rdx, strMsgLen
-;     ; ok now that we've set all the stuff we can finally fire our musket. I will not explain the print stuff again. If it doesn't make sense now
-;     ; it's all over for you pal... bad news.
-;     syscall
-;     ret
+printMessage:
+    ; (Below is printing stuff / comments because i'll forget later and it's useful to write down)
+    ; syscall shit for write. Syscalls require you to set up some pre defined registers that define what the system is supposed to even do. https://x64.syscall.sh/
+    ; rax = 1 for the syscall number. Different for different operating systems btw. This is the linux syscall since Im running this inside a ubuntu container.
+    ; mac syscalls are weird as hell if you are writing arm or using a translation layer for the x86 instructions. I think they sort of expect you to link a c
+    ; library and call them that way. You can technically still write the numbers in directly but they are bigly weird hex things that are more confusing.
+    mov rax, 1
+    ; rdi = 1 for file descriptor stdout. the os gets nervous when it has to write somewhere without knowing who or what it is. we must make the os happy :)
+    ; we're writing this to the program "out" instead of to a file. In this case it's the terminal i ran the program from.
+    mov rdi, 1
+    ; rsi = the memory location of the first part of the thing we want to print
+    mov rsi, strMsg
+    ; rdx = the length of the thing to print. Mismatch these things at your peril. (It normally just fails and doesn't print anything.
+    ; Have fun trying to pull the error out of another register to print it lmao)
+    mov rdx, strMsgLen
+    ; ok now that we've set all the stuff we can finally fire our musket. I will not explain the print stuff again. If it doesn't make sense now
+    ; it's all over for you pal... bad news.
+    syscall
+    ret
 
 _start:
     ; ok enough of this... let's read in our challenge input!
@@ -115,12 +116,32 @@ _start:
     call handleLine
     endOfFile:
     
-    
+    call printMessage
     ; print the final r9 value as ascii
-    
+    ; in order to convert the numbers back to ascii we need to continously divide the register by 10 and
+    ; stuff them backwards into our buffer. Ugh!
+    mov rax, r9
+    mov rdi, resultBuf
+    add rdi, 11 ; offset by 11 since we set 12 bytes
+    mov rbx, 10
+
     numToAscii:
+        xor rdx, rdx
+        div rbx
+        add dl, '0' ; back into ascii land
+        mov [rdi], dl
+        dec rdi
+        test rax, rax
+        jnz numToAscii
 
-
+    inc rdi ; since we overshot back one byte in the loop, set the pointer back to start of our buf
+    mov rsi, rdi
+    mov rdx, resultBuf
+    add rdx, 12
+    sub rdx, rsi
+    mov rax, 1
+    mov rdi, 1
+    syscall
 
     ; 60 is the syscall for exit and rdi is the int for the program return
     mov rax, 60
@@ -139,8 +160,6 @@ handleLine:
     ; which is the lowest 8 bits of the rax register.
     mov al, byte [rsi]
 
-    ; cmp al, 0xA ; end of line
-    
     ; Then we move the L character from our data address into another byte register
     mov r10b, [L]
     ; compare the two. ARE THEY SAME COMPUTER? computer please tell me are they the same
@@ -162,7 +181,7 @@ handleLine:
     atoiLoop:
         cmp al, 0xA ; end of line
         je finishLine
-        ; call printTest
+        ; call printMessage
         ; first turn ascii al reg into actual number
         sub al, '0'
         ; put 8 bit reg value into a 64 bit reg so we can add them later
@@ -195,9 +214,9 @@ zeroCounter:
     mov r8, 0
     add r9, 1
     jmp handleLine
+
 ; use these functions to flag the L or R found on a line for later once we add up the number and need to add or
 ; subtract if from the register holding the current value.
-
 setIsLeft:
     mov dl, 0
     call advanceCursor
@@ -210,7 +229,13 @@ setIsRight:
 
 ; left turn stuff
 turnDialLeft:
-    sub r8, rcx
+    mov rax, rcx ; number to divide from our atoi
+    mov rcx, 100 ; number to divide by
+    xor rdx, rdx ; clear this because the remainder value gets put here
+
+    div rcx ; what a strange way to divide something
+    ; subtract dial number from remainder
+    sub r8, rdx
     cmp r8, 0
     ; wahoo! it's a zero!
     je zeroCounter
@@ -229,15 +254,16 @@ subDial:
 ; right turn stuff
 turnDialRight:
     add r8, rcx
-    ; remember, 100 == 0 in this context since it's like a clock
-    cmp r8, 100
-    je zeroCounter
-    ; if we are over 100 we need to subtract 100 from it to signify a roll over
-    jge addDial
-    jmp handleLine
+    ; these are return registers for "div".
+    mov rax, r8 ; number to divide
+    mov rcx, 100 ; number to divide by
+    xor rdx, rdx ; clear this because the remainder value gets put here
 
-addDial:
-    sub r8, 100
+    div rcx ; what a strange way to divide something
+    
+    cmp rdx, 0 ; check if we landed on a clean 100s number aka 0
+    je zeroCounter
+    mov r8, rdx ; set the dial to the remainder
     jmp handleLine
 
 ; keep in mind that because rsi is storing the memory location of the beginning of our memory block,
